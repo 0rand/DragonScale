@@ -63,7 +63,9 @@ def main():
                     help="LLM merit judge endpoint (OpenAI-compatible /v1/chat/completions)")
     ap.add_argument("--judge-model", default=os.environ.get("MERIT_JUDGE_MODEL", ""),
                     help="LLM merit judge model name (different family than the model under test)")
-    ap.add_argument("--judge-timeout", type=int, default=600)
+    ap.add_argument("--judge-timeout", type=int, default=900)
+    ap.add_argument("--judge-effort", default=os.environ.get("MERIT_JUDGE_REASONING_EFFORT", "low"),
+                    help="reasoning_effort for the judge (default low)")
     ap.add_argument("--judge-only", action="store_true",
                     help="re-run only the LLM merit judge on an existing run's report.json")
     args = ap.parse_args()
@@ -95,7 +97,8 @@ def main():
                 report["run_stats"] = rs
         jr = judge.judge_call(args.judge_url, args.judge_model,
                               judge.build_judge_input(report, sandbox, scenario),
-                              timeout=args.judge_timeout)
+                              timeout=args.judge_timeout,
+                              reasoning_effort=args.judge_effort or None)
         report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
         (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
         rj.write_text(json.dumps(report, indent=2))
@@ -171,7 +174,8 @@ def main():
         from bench import judge
         jr = judge.judge_call(args.judge_url, args.judge_model,
                               judge.build_judge_input(report, sandbox, scenario),
-                              timeout=args.judge_timeout)
+                              timeout=args.judge_timeout,
+                              reasoning_effort=args.judge_effort or None)
         report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
         (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
         (runs / "report.json").write_text(json.dumps(report, indent=2))

@@ -76,6 +76,48 @@ def test_render_merit_markdown():
     assert "status: **error**" in md2 and "algorithmic score stands" in md2
 
 
+def test_judge_call_payload_defaults():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = {}
+    mode = {"finish": "stop"}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            seen["payload"] = json.loads(self.rfile.read(n))
+            content = json.dumps({"components": [{"name": "passability", "algo": 3.0, "merit": 12.0,
+                                                  "reason": "ok"}],
+                                  "merit_score": 94.0, "summary": "s", "cited_excerpt": "x",
+                                  "confidence": "high"})
+            body = json.dumps({"choices": [{"message": {"content": content},
+                                            "finish_reason": mode["finish"]}],
+                               "usage": {}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions"
+    try:
+        jr = judge.judge_call(url, "m", "t")
+        assert jr["status"] == "ok" and jr["merit_score"] == 94.0
+        assert seen["payload"]["max_tokens"] == 32768
+        assert seen["payload"]["reasoning_effort"] == "low"
+        assert seen["payload"]["temperature"] == 0.0
+        mode["finish"] = "length"
+        jr2 = judge.judge_call(url, "m", "t")
+        assert jr2["status"] == "inconclusive" and "truncated" in jr2["why"]
+    finally:
+        srv.shutdown()
+
+
 def test_build_judge_input_contains_task_grade_artifacts(tmp_path):
     sandbox = tmp_path / "sandbox"
     (sandbox / "game").mkdir(parents=True)

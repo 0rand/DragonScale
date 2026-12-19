@@ -174,16 +174,19 @@ def extract_json(raw: str):
 
 
 def judge_call(judge_url: str, judge_model: str, transcript: str,
-               timeout: int = 300, retries: int = 2) -> dict:
+               timeout: int = 900, retries: int = 2,
+               reasoning_effort: str | None = None) -> dict:
     """One judge call. Returns dict with status ok/inconclusive/error + raw."""
+    effort = reasoning_effort or os.environ.get("MERIT_JUDGE_REASONING_EFFORT", "low")
     payload = {
         "model": judge_model,
         "messages": [
             {"role": "system", "content": JUDGE_SYSTEM},
             {"role": "user", "content": transcript + "\n\nJudge this build per your instructions. Return only the strict JSON object."},
         ],
-        "max_tokens": int(os.environ.get("MERIT_JUDGE_MAX_TOKENS", "8192")),
+        "max_tokens": int(os.environ.get("MERIT_JUDGE_MAX_TOKENS", "32768")),
         "temperature": 0.0,
+        "reasoning_effort": effort,
     }
     last_err = None
     for _ in range(retries + 1):
@@ -197,7 +200,8 @@ def judge_call(judge_url: str, judge_model: str, transcript: str,
             finish = choice.get("finish_reason")
             raw = choice["message"].get("content") or ""
             usage = data.get("usage", {})
-            rec = {"raw": raw, "finish_reason": finish, "usage": usage}
+            rec = {"raw": raw, "finish_reason": finish, "usage": usage,
+                   "reasoning_effort": effort}
             if finish == "length":
                 rec["status"] = "inconclusive"
                 rec["why"] = "judge output truncated (finish_reason=length)"
