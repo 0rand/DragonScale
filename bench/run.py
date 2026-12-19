@@ -138,9 +138,15 @@ def main():
         # Model runs: capability measurement — lead with the score and
         # the defect profile, NOT a PASS/FAIL verdict (the verdict still
         # lives in report.json for the machine interface).
+        rs = report.get("run_stats") or {}
+        tok = rs.get("tokens", {})
         print(json.dumps({
             "score": report.get("score", {}).get("total"),
             "defects": report["verdict"]["reasons"],
+            "elapsed_seconds": rs.get("elapsed_seconds"),
+            "tokens_generated": tok.get("generated"),
+            "tokens_output": tok.get("output"),
+            "tokens_thinking": tok.get("reasoning"),
         }, indent=2))
     print(f"report: {runs / 'report.md'}", file=sys.stderr)
 

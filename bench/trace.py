@@ -159,3 +159,47 @@ def summarize(text: str) -> dict:
         "failures_by_tool": {},
         "tokens": tokens,
     }
+
+
+def run_stats(text: str) -> dict:
+    """Wall time and token totals from an opencode NDJSON run log.
+
+    Sums every step_finish part's tokens (output / reasoning / input /
+    cache read / cache write) and spans the event timestamps (ms).
+    """
+    out = reas = inp = cr = cw = 0
+    steps = 0
+    ts = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:  # noqa: BLE001
+            continue
+        t = ev.get("timestamp")
+        if isinstance(t, (int, float)):
+            ts.append(t)
+        if ev.get("type") == "step_finish":
+            tok = (ev.get("part") or {}).get("tokens") or {}
+            out += tok.get("output", 0) or 0
+            reas += tok.get("reasoning", 0) or 0
+            inp += tok.get("input", 0) or 0
+            cache = tok.get("cache") or {}
+            cr += cache.get("read", 0) or 0
+            cw += cache.get("write", 0) or 0
+            steps += 1
+    elapsed = (max(ts) - min(ts)) / 1000.0 if ts else None
+    return {
+        "steps": steps,
+        "elapsed_seconds": round(elapsed, 1) if elapsed is not None else None,
+        "tokens": {
+            "output": out,
+            "reasoning": reas,
+            "generated": out + reas,
+            "input": inp,
+            "cache_read": cr,
+            "cache_write": cw,
+        },
+    }

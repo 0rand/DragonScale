@@ -53,3 +53,24 @@ def test_regex_fallback():
     s = trace.summarize("called bash twice and read_file once")
     assert s["parser"] == "regex"
     assert s["calls_by_tool"]["bash"] >= 1
+
+
+OC_STEPS = "\n".join([
+    '{"type":"step_start","timestamp":1000,"sessionID":"s","part":{"type":"step-start"}}',
+    '{"type":"step_finish","timestamp":4000,"sessionID":"s","part":{"type":"step-finish","tokens":{"total":100,"input":60,"output":10,"reasoning":30,"cache":{"write":0,"read":0}}}}',
+    '{"type":"step_finish","timestamp":9000,"sessionID":"s","part":{"type":"step-finish","tokens":{"total":200,"input":50,"output":20,"reasoning":40,"cache":{"write":5,"read":85}}}}',
+])
+
+
+def test_run_stats_sums_tokens_and_spans_time():
+    s = trace.run_stats(OC_STEPS)
+    assert s["steps"] == 2
+    assert s["elapsed_seconds"] == 8.0
+    assert s["tokens"] == {"output": 30, "reasoning": 70, "generated": 100,
+                           "input": 110, "cache_read": 85, "cache_write": 5}
+
+
+def test_run_stats_empty_log():
+    s = trace.run_stats("")
+    assert s["steps"] == 0 and s["elapsed_seconds"] is None
+    assert s["tokens"]["generated"] == 0

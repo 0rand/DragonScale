@@ -1055,9 +1055,12 @@ def grade(sandbox: Path, scenario: Path, label: str, seed: int = 42,
     dispatch_log = sandbox.parent / "dispatch.stdout.log"
     if dispatch_log.exists():
         from bench import trace
-        report["trace"] = trace.summarize(dispatch_log.read_text(errors="replace"))
+        text = dispatch_log.read_text(errors="replace")
+        report["trace"] = trace.summarize(text)
+        report["run_stats"] = trace.run_stats(text)
     else:
         report["trace"] = None
+        report["run_stats"] = None
 
     # Deterministic numeric score (rubric, no LLM)
     report["score"] = compute_score(report)
@@ -1147,6 +1150,22 @@ def render_markdown(report: dict) -> str:
     for k, v in sc.get("components", {}).items():
         lines += [f"- {k}: {v}"]
     lines += [""]
+
+    rs = report.get("run_stats")
+    if rs:
+        tok = rs.get("tokens", {})
+        el = rs.get("elapsed_seconds")
+        if el is not None:
+            tline = f"- time: {int(el) // 60}m {int(el) % 60}s ({el} s, {rs.get('steps')} steps)"
+        else:
+            tline = f"- time: n/a ({rs.get('steps')} steps)"
+        lines += ["## Run stats",
+                  tline,
+                  f"- tokens generated: output {tok.get('output')}, thinking {tok.get('reasoning')} "
+                  f"(total {tok.get('generated')})",
+                  f"- input tokens: {tok.get('input')} "
+                  f"(cache read {tok.get('cache_read')}, cache write {tok.get('cache_write')})",
+                  ""]
 
     lines += ["## Versions", "```json", json.dumps(report["versions"], indent=2), "```", ""]
     lines += ["## Git", f"- init: {report['git'].get('init')}", 
