@@ -203,3 +203,43 @@ def run_stats(text: str) -> dict:
             "cache_write": cw,
         },
     }
+
+
+def run_stats_from_session(db_path: str, sandbox_dir: str) -> dict | None:
+    """Recover run stats from the opencode session row (opencode.db) for a sandbox.
+
+    Fallback for older runs whose report predates run_stats: the session row
+    still carries tokens and the time span.
+    """
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(db_path)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        row = con.execute(
+            "select time_created, time_updated, tokens_input, tokens_output,"
+            " tokens_reasoning, tokens_cache_read, tokens_cache_write from session"
+            " where directory = ? order by time_created desc limit 1",
+            (sandbox_dir,)).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        con.close()
+    if not row:
+        return None
+    tc, tu, ti, to, tr, tcr, tcw = row
+    return {
+        "steps": None,
+        "elapsed_seconds": round(max(0, tu - tc) / 1000.0, 1),
+        "tokens": {
+            "output": to or 0,
+            "reasoning": tr or 0,
+            "generated": (to or 0) + (tr or 0),
+            "input": ti or 0,
+            "cache_read": tcr or 0,
+            "cache_write": tcw or 0,
+        },
+        "source": "opencode.db",
+    }

@@ -1155,10 +1155,12 @@ def render_markdown(report: dict) -> str:
     if rs:
         tok = rs.get("tokens", {})
         el = rs.get("elapsed_seconds")
+        steps = rs.get("steps")
+        steps_txt = f"{steps} steps" if steps is not None else "steps n/a"
         if el is not None:
-            tline = f"- time: {int(el) // 60}m {int(el) % 60}s ({el} s, {rs.get('steps')} steps)"
+            tline = f"- time: {int(el) // 60}m {int(el) % 60}s ({el} s, {steps_txt})"
         else:
-            tline = f"- time: n/a ({rs.get('steps')} steps)"
+            tline = f"- time: n/a ({steps_txt})"
         lines += ["## Run stats",
                   tline,
                   f"- tokens generated: output {tok.get('output')}, thinking {tok.get('reasoning')} "

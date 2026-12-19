@@ -63,7 +63,7 @@ def main():
                     help="LLM merit judge endpoint (OpenAI-compatible /v1/chat/completions)")
     ap.add_argument("--judge-model", default=os.environ.get("MERIT_JUDGE_MODEL", ""),
                     help="LLM merit judge model name (different family than the model under test)")
-    ap.add_argument("--judge-timeout", type=int, default=300)
+    ap.add_argument("--judge-timeout", type=int, default=600)
     ap.add_argument("--judge-only", action="store_true",
                     help="re-run only the LLM merit judge on an existing run's report.json")
     args = ap.parse_args()
@@ -86,6 +86,13 @@ def main():
         from bench import judge
         from bench.grader import render_markdown
         report = json.loads(rj.read_text())
+        if not report.get("run_stats"):
+            from bench import trace as trace_mod
+            db = os.environ.get("OPENCODE_DB",
+                                str(Path.home() / ".local/share/opencode/opencode.db"))
+            rs = trace_mod.run_stats_from_session(db, str(sandbox))
+            if rs:
+                report["run_stats"] = rs
         jr = judge.judge_call(args.judge_url, args.judge_model,
                               judge.build_judge_input(report, sandbox, scenario),
                               timeout=args.judge_timeout)

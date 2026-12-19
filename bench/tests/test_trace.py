@@ -74,3 +74,19 @@ def test_run_stats_empty_log():
     s = trace.run_stats("")
     assert s["steps"] == 0 and s["elapsed_seconds"] is None
     assert s["tokens"]["generated"] == 0
+
+
+def test_run_stats_from_session(tmp_path):
+    import sqlite3
+    db = tmp_path / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("create table session (id text primary key, directory text, time_created integer,"
+                " time_updated integer, tokens_input integer, tokens_output integer,"
+                " tokens_reasoning integer, tokens_cache_read integer, tokens_cache_write integer)")
+    con.execute("insert into session values ('s1', '/x/sandbox', 1000, 9000, 500, 100, 200, 300, 5)")
+    con.commit(); con.close()
+    s = trace.run_stats_from_session(str(db), "/x/sandbox")
+    assert s["elapsed_seconds"] == 8.0 and s["steps"] is None
+    assert s["tokens"] == {"output": 100, "reasoning": 200, "generated": 300,
+                           "input": 500, "cache_read": 300, "cache_write": 5}
+    assert trace.run_stats_from_session(str(db), "/nope") is None
