@@ -1167,6 +1167,10 @@ def render_markdown(report: dict) -> str:
                   f"(cache read {tok.get('cache_read')}, cache write {tok.get('cache_write')})",
                   ""]
 
+    if report.get("merit"):
+        from bench import judge as judge_mod
+        lines += judge_mod.render_merit_markdown(report["merit"])
+
     lines += ["## Versions", "```json", json.dumps(report["versions"], indent=2), "```", ""]
     lines += ["## Git", f"- init: {report['git'].get('init')}", 
               f"- commits: {report['git'].get('commits')}",

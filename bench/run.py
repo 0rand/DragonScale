@@ -58,6 +58,14 @@ def main():
                     help="opencode: re-open the session with a continuation "
                          "prompt until the model says JOB COMPLETE "
                          "(0 = one-shot, no nudging)")
+    ap.add_argument("--judge-url", default=os.environ.get(
+                        "MERIT_JUDGE_URL", "http://localhost:8000/v1/chat/completions"),
+                    help="LLM merit judge endpoint (OpenAI-compatible /v1/chat/completions)")
+    ap.add_argument("--judge-model", default=os.environ.get("MERIT_JUDGE_MODEL", ""),
+                    help="LLM merit judge model name (different family than the model under test)")
+    ap.add_argument("--judge-timeout", type=int, default=300)
+    ap.add_argument("--judge-only", action="store_true",
+                    help="re-run only the LLM merit judge on an existing run's report.json")
     args = ap.parse_args()
 
     scenario = ROOT / "scenarios" / args.scenario
@@ -68,6 +76,28 @@ def main():
     runs.mkdir(parents=True, exist_ok=True)
     sandbox = Path(args.workdir).expanduser().resolve() if args.workdir \
         else runs / "sandbox"
+
+    if args.judge_only:
+        rj = runs / "report.json"
+        if not rj.exists():
+            sys.exit(f"no report.json in {runs}")
+        if not args.judge_model:
+            sys.exit("--judge-only needs --judge-model (or MERIT_JUDGE_MODEL)")
+        from bench import judge
+        from bench.grader import render_markdown
+        report = json.loads(rj.read_text())
+        jr = judge.judge_call(args.judge_url, args.judge_model,
+                              judge.build_judge_input(report, sandbox, scenario),
+                              timeout=args.judge_timeout)
+        report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
+        (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
+        rj.write_text(json.dumps(report, indent=2))
+        (runs / "report.md").write_text(render_markdown(report))
+        m = report["merit"]
+        print(json.dumps({"score": report.get("score", {}).get("total"),
+                          "merit_score": m.get("merit_score"), "delta": m.get("delta"),
+                          "status": m.get("status")}, indent=2))
+        return
 
     # Model identity for the report: explicit --model wins; else the
     # dispatched model; else whatever dispatch.json records (re-grades).
@@ -130,6 +160,16 @@ def main():
     (runs / "report.json").write_text(json.dumps(report, indent=2))
     (runs / "report.md").write_text(render_markdown(report))
 
+    if args.judge_model:
+        from bench import judge
+        jr = judge.judge_call(args.judge_url, args.judge_model,
+                              judge.build_judge_input(report, sandbox, scenario),
+                              timeout=args.judge_timeout)
+        report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
+        (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
+        (runs / "report.json").write_text(json.dumps(report, indent=2))
+        (runs / "report.md").write_text(render_markdown(report))
+
     if kind == "control":
         # Controls (smoke fixtures): the verdict is the load-bearing
         # grader self-check — emit it (tests parse this JSON).
@@ -147,6 +187,7 @@ def main():
             "tokens_generated": tok.get("generated"),
             "tokens_output": tok.get("output"),
             "tokens_thinking": tok.get("reasoning"),
+            "merit_score": (report.get("merit") or {}).get("merit_score"),
         }, indent=2))
     print(f"report: {runs / 'report.md'}", file=sys.stderr)
 
