@@ -107,6 +107,10 @@ def main():
         print(json.dumps({"score": report.get("score", {}).get("total"),
                           "merit_score": m.get("merit_score"), "delta": m.get("delta"),
                           "status": m.get("status")}, indent=2))
+        md = "\n".join(judge.render_merit_markdown(m))
+        if md:
+            print(md)
+        print(f"report: {runs / 'report.md'}", file=sys.stderr)
         return
 
     # Model identity for the report: explicit --model wins; else the
@@ -200,6 +204,11 @@ def main():
             "tokens_thinking": tok.get("reasoning"),
             "merit_score": (report.get("merit") or {}).get("merit_score"),
         }, indent=2))
+    if report.get("merit"):
+        from bench import judge as judge_mod
+        md = "\n".join(judge_mod.render_merit_markdown(report["merit"]))
+        if md:
+            print(md)
     print(f"report: {runs / 'report.md'}", file=sys.stderr)
 
 
