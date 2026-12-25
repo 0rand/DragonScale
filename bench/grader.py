@@ -343,6 +343,55 @@ def _advance_binding_in(sandbox: Path) -> str:
         return "unreadable"
 
 
+def _code_only(src: str) -> str:
+    """Drop docstrings and # comments so a prose mention of LEVEL_COMPLETE
+    cannot satisfy a source rung (the stuck fixture's docstring names it)."""
+    import re
+
+    src = re.sub(r'"""(?:.|\n)*?"""', '""', src)
+    src = re.sub(r"'''(?:.|\n)*?'''", "''", src)
+    src = re.sub(r"#[^\n]*", "", src)
+    return src
+
+
+def _resolver_advance_in(src: str) -> bool:
+    """Enter -> action-name resolver wired to an advance call in the loop.
+
+    Pattern (Hy4.1 2026-12-25): a helper maps Enter at LEVEL_COMPLETE to an
+    action name (``_action_for(key, status) -> "NEXT_LEVEL"``) and the play
+    loop branches on that name and calls ``controller.reset(level + 1)``.
+    The advance call sits far from the LEVEL_COMPLETE check, so the ±8-line
+    window in _play_loop_advance_in misses it. A dead binding (stuck fixture:
+    Enter -> "ENTER", loop calls step("ENTER")) has no advance call on the
+    branch and does NOT match.
+    """
+    import re
+
+    code = _code_only(src)
+    lines = code.splitlines()
+    enter_re = re.compile(
+        r'["\']\\[rn]["\']|KEY_ENTER|343|\b10,\s*13\b|ord\(\s*(10|13)\s*\)')
+    names: set[str] = set()
+    for i, ln in enumerate(lines):
+        if not enter_re.search(ln):
+            continue
+        win = "\n".join(lines[max(0, i - 3):i + 8])
+        if not re.search(r"LEVEL_COMPLETE|\bWON\b", win):
+            continue
+        for m in re.finditer(r'return\s+["\']([A-Za-z_]+)["\']', win):
+            names.add(m.group(1))
+    if not names:
+        return False
+    for i, ln in enumerate(lines):
+        if not any(re.search(rf'["\']{re.escape(n)}["\']', ln) for n in names):
+            continue
+        win = "\n".join(lines[i:i + 8])
+        if re.search(r"reset\(|advance_level\(|next_level|"
+                     r"status\s*=\s*[\"']WON", win):
+            return True
+    return False
+
+
 def _play_loop_advance_in(sandbox: Path) -> bool:
     """Source check for a LIVE Enter->advance binding in the keyboard loop.
 
@@ -360,6 +409,10 @@ def _play_loop_advance_in(sandbox: Path) -> bool:
     "NEXT" at LEVEL_COMPLETE; qwen-3.8-27b-mlx-mtp-mxfp8-1). A dead flag
     (35B v3: _next_level_requested = True, consumed nowhere) does NOT
     match — the flag is not an advance call.
+
+    A resolver helper that maps Enter at LEVEL_COMPLETE to an action name
+    which the loop then advances on is the same live binding split across
+    two places (_resolver_advance_in).
     """
     import re
 
@@ -368,6 +421,8 @@ def _play_loop_advance_in(sandbox: Path) -> bool:
         if not p.exists():
             continue
         src = p.read_text(errors="replace")
+        if _resolver_advance_in(src):
+            return True
         # An advance-keys set that includes Enter/newline (ds4f pattern).
         adv_keys = re.search(
             r"_ADVANCE_KEYS\s*=\s*frozenset\(\s*\{[^}]*\\[rn]", src)

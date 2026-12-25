@@ -121,6 +121,60 @@ def test_smoke_stuck_lc_fails_progression():
     assert "hidden" not in reasons and "suite" not in reasons, r["reasons"]
 
 
+def test_play_loop_advance_resolver_pattern(tmp_path):
+    """Regression (Hy4.1 2026-12-25): Enter bound in a resolver helper
+    (Enter at LEVEL_COMPLETE -> "NEXT_LEVEL") and the play loop branching
+    on that name to call reset(level+1) is a LIVE advance — the ±8-line
+    window missed it because the check and the reset sit far apart.
+    A dead binding (Enter -> "ENTER", loop calls step("ENTER")) must not
+    match the resolver rung."""
+    from bench.grader import _play_loop_advance_in, _resolver_advance_in
+
+    g = tmp_path / "game"
+    g.mkdir()
+    (g / "__main__.py").write_text(
+        'def _action_for(key, status):\n'
+        '    if key in (" ", "w"):\n'
+        '        return "FLAP"\n'
+        '    if key in ("\\r", "\\n") and status == "LEVEL_COMPLETE":\n'
+        '        return "NEXT_LEVEL"\n'
+        '    if key == "q":\n'
+        '        return "QUIT"\n'
+        '    return None\n'
+        '\n'
+        'def run_session(controller):\n'
+        '    while True:\n'
+        '        for key in read_keys():\n'
+        '            action = _action_for(key, controller.state()["status"])\n'
+        '            if action == "QUIT":\n'
+        '                return\n'
+        '            if action == "NEXT_LEVEL":\n'
+        '                level = controller.state()["level"] + 1\n'
+        '                controller.reset(level, controller.seed)\n'
+        '            elif action is not None:\n'
+        '                controller.step(action)\n')
+    assert _resolver_advance_in((g / "__main__.py").read_text()) is True
+    assert _play_loop_advance_in(tmp_path) is True
+
+    # Dead binding: resolver maps Enter -> "ENTER", loop only calls step().
+    dead = tmp_path / "dead"
+    (dead / "game").mkdir(parents=True)
+    (dead / "game" / "__main__.py").write_text(
+        'def _key_to_action(key):\n'
+        '    if key in ("\\x0d", "\\r", "\\n"):\n'
+        '        return "ENTER"\n'
+        '    return "NONE"\n'
+        '\n'
+        'def run_keyboard(ctl):\n'
+        '    while True:\n'
+        '        key = getch()\n'
+        '        if key in (10, 13, 343):\n'
+        '            action = _key_to_action("\\x0d")\n'
+        '            ctl.step(action)\n')
+    assert _resolver_advance_in((dead / "game" / "__main__.py").read_text()) is False
+    assert _play_loop_advance_in(dead) is False
+
+
 def test_bird_row_in_tail():
     """_bird_row_in_tail finds the bird glyph near column 10 in a frame."""
     from bench.grader import _bird_row_in_tail
