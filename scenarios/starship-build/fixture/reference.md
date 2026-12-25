@@ -298,7 +298,7 @@ input). In this exact order:
 4. **Empty tank**: if `fuel <= 0`, set `thrust = 0` (a dry engine cannot
    be relit).
 5. **Thrust vector**: `theta = tilt · MAX_TILT`,
-   `mass = DRY_MASS + FUEL_MASS · fuel`,
+   `mass = massOf(ship) = DRY_MASS + FUEL_MASS · ship.fuel`,
    `ax = sin(theta) · thrust · THRUST_ACCEL / mass`,
    `ay = cos(theta) · thrust · THRUST_ACCEL / mass − GRAVITY`,
    then `vx += ax · DT`, `vy += ay · DT`.
@@ -369,7 +369,7 @@ by the same actions.
 ```js
 {
   level, seed, tick, status, complete,
-  ship: { x, y, vx, vy, tilt, thrust, fuel, mass },  // mass = DRY_MASS + FUEL_MASS·fuel
+  ship: { x, y, vx, vy, tilt, thrust, fuel, mass },  // mass = massOf(ship) = DRY_MASS + FUEL_MASS·fuel
   altitude,   // ship.y − terrainHeight(world, ship.x)
   wind,       // windAt(world, ship.y)
   pads: [{ x, y, half, target }, ...],

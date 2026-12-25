@@ -339,9 +339,16 @@ test("wind does not push a ship sitting on the pad", () => {
 
 test("fuel mass: full tank is 50% of the ship, acceleration doubles when empty", () => {
   const w = createWorld(0, null);
-  assert.equal(massOf({ fuel: 1 }), 2.0);
-  assert.equal(massOf({ fuel: 0 }), 1.0);
-  assert.equal(massOf({ fuel: 0.5 }), 1.5);
+  // massOf(ship) is the documented form (reference §4.5); a fuel-number
+  // signature is accepted too — the reference documents the formula, not
+  // the argument shape.
+  const massAt = (f) => {
+    const a = massOf({ fuel: f });
+    return Number.isFinite(a) ? a : massOf(f);
+  };
+  assert.equal(massAt(1), 2.0);
+  assert.equal(massAt(0), 1.0);
+  assert.equal(massAt(0.5), 1.5);
 
   const heavy = { ...w, status: STATUS.FLYING,
     ship: { ...w.ship, y: 400, vy: 0, vx: 0, tilt: 0, thrust: 1, fuel: 1 } };
