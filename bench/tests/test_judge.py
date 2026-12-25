@@ -14,7 +14,7 @@ def _report():
         "score": {"total": 85.0, "components": {
             "hidden_suite": 25.0, "passability": 3.0, "replay": 2.0,
             "own_tests": 5.0, "mutation": 5.0, "contract": 8.0,
-            "git": 5.0, "human_play": 30.0, "packaging": 2.0}},
+            "git": 5.0, "human_play": 25.0, "flap_rate": 5.0, "packaging": 2.0}},
         "verdict": {"result": "PASS", "reasons": []},
         "human_play": {"ok": True}, "solver": {}, "git": {}, "mutation": {},
         "packaging": {}, "visible_tests": {}, "model_tests": {}, "hidden_tests": {},
@@ -43,7 +43,7 @@ def test_compute_merit_deducts_and_clamps():
     ]}
     m = judge.compute_merit(_report(), jr, "j", "u")
     rows = {r["name"]: r for r in m["components"]}
-    assert rows["human_play"]["merit"] == 30.0
+    assert rows["human_play"]["merit"] == 25.0  # clamped to the v3 max
     assert rows["git"]["merit"] == 0.0 and rows["git"]["delta"] == -5.0
     assert m["merit_score"] == 80.0 and m["delta"] == -5.0
     assert m["deducted"] == 5.0 and m["recovered"] == 0.0 and m["closes"] is True
@@ -132,3 +132,34 @@ def test_build_judge_input_contains_task_grade_artifacts(tmp_path):
     assert "passability: 3.0 / 12.0" in text
     assert "=== FILE game/core.py ===" in text and "GRAVITY = 12.0" in text
     assert "=== FILE README.md ===" in text
+
+
+def test_system_prompt_is_scenario_aware():
+    fl = judge.system_prompt("flappy-build")
+    st = judge.system_prompt("starship-build")
+    assert "scenario: flappy-build" in fl and "terminal flappy-bird" in fl
+    assert "scenario: starship-build" in st and "browser starship" in st
+    assert "flap_rate 5" in st and "human_play 25" in st
+    assert "human_play 30" not in st
+
+
+def test_build_judge_input_js_report_shape(tmp_path):
+    sandbox = tmp_path / "sandbox"
+    (sandbox / "src").mkdir(parents=True)
+    (sandbox / "src" / "physics.js").write_text("export const GRAVITY = 120;\n")
+    (sandbox / "package.json").write_text('{"type": "module"}')
+    scenario = tmp_path / "starship-build"
+    scenario.mkdir()
+    (scenario / "prompt.md").write_text("Build STARSHIP per reference.md")
+    rep = {
+        "score": {"total": 99.0, "components": {"hidden_suite": 25.0, "flap_rate": 5.0}},
+        "verdict": {"result": "PASS", "reasons": []},
+        "human_play": {"ok": True, "checks": {"takeoff": True, "tilt_sign": True}},
+        "solver": {"checks": {"takeoff": True, "determinism": True}},
+        "git": {}, "mutation": {}, "packaging": {},
+        "visible_tests": {}, "model_tests": {}, "hidden_tests": {},
+    }
+    text = judge.build_judge_input(rep, sandbox, scenario)
+    assert "solver checks:" in text and "takeoff" in text
+    assert "=== FILE src/physics.js ===" in text and "GRAVITY = 120" in text
+    assert "=== FILE package.json ===" in text

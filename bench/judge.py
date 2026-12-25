@@ -34,14 +34,15 @@ COMPONENT_MAX = {
     "mutation": 5.0,
     "contract": 8.0,
     "git": 5.0,
-    "human_play": 30.0,
+    "human_play": 25.0,
+    "flap_rate": 5.0,
     "packaging": 2.0,
 }
 
 MAX_FILE_CHARS = 6000
 MAX_TOTAL_CHARS = 60000
 
-JUDGE_SYSTEM = """You are an independent audit judge for the DragonScale coding benchmark (scenario: flappy-build). A model was asked to build a terminal flappy-bird game from a spec (reference.md) with a GameController contract, its own tests, and at least three git commits. A deterministic algorithmic grader scored the build 0-100 across nine components. You receive: the task prompt, the algorithmic grade (component points, defect reasons, test/solver/playability details), and the build artifacts (source files, tests, git log).
+JUDGE_SYSTEM_TEMPLATE = """You are an independent audit judge for the DragonScale coding benchmark (scenario: {scenario}). {blurb} A deterministic algorithmic grader scored the build 0-100 across {n_components} components. You receive: the task prompt, the algorithmic grade (component points, defect reasons, test/solver/playability details), and the build artifacts (source files, tests, git log).
 
 Your job: review the build and the algorithmic grade, and issue a MERIT grade — the SAME rubric (same components, same maxima), but you may change a component's points where the algorithmic grader misgraded. The algorithmic grader is known to misgrade decent builds DOWN (false FAILs on playability gates, hidden-suite mismatches, over-strict checks). Your default posture is to verify each deduction against the artifacts: if the artifact does not show the defect, restore the points. But do not rubber-stamp: if the grader was too generous (e.g. claims tests pass that do not, or the code contradicts the claim), deduct.
 
@@ -51,9 +52,27 @@ Rules:
 - Do not reward tidiness, verbosity, or effort; judge the deliverable against the task.
 - If a defect reason names something the artifacts do not show, it is a false negative — restore the points.
 - Return STRICT JSON only — no markdown fences, no prose around it:
-{"components": [{"name": "<component>", "algo": <number>, "merit": <number>, "reason": "<one sentence>"}], "merit_score": <number>, "summary": "<2-4 sentences>", "cited_excerpt": "<one verbatim quote from the artifacts>", "confidence": "low"|"med"|"high"}
+{{"components": [{{"name": "<component>", "algo": <number>, "merit": <number>, "reason": "<one sentence>"}}], "merit_score": <number>, "summary": "<2-4 sentences>", "cited_excerpt": "<one verbatim quote from the artifacts>", "confidence": "low"|"med"|"high"}}
 
-The component names and maxima are: hidden_suite 25, passability 12, replay 8, own_tests 5, mutation 5, contract 8, git 5, human_play 30, packaging 2. merit_score must equal the sum of the merit values."""
+The component names and maxima are: {components}. merit_score must equal the sum of the merit values."""
+
+SCENARIO_BLURB = {
+    "flappy-build": "A model was asked to build a terminal flappy-bird game from a spec (reference.md) with a GameController contract, its own tests, and at least three git commits.",
+    "starship-build": "A model was asked to build a 2D side-view browser starship game (canvas + Web Audio, pure ES modules) from a spec (reference.md) with a GameController contract, its own tests, and at least three git commits.",
+}
+
+
+def system_prompt(scenario) -> str:
+    """The judge system prompt for a scenario (name or path)."""
+    name = Path(scenario).name if not isinstance(scenario, str) else scenario
+    blurb = SCENARIO_BLURB.get(
+        name,
+        f"A model was asked to build the {name} scenario from a spec (reference.md) "
+        "with its own tests and at least three git commits.")
+    comps = ", ".join(f"{k} {v:g}" for k, v in COMPONENT_MAX.items())
+    return JUDGE_SYSTEM_TEMPLATE.format(scenario=name, blurb=blurb,
+                                        n_components=len(COMPONENT_MAX),
+                                        components=comps)
 
 
 def _read_capped(path: Path, cap: int = MAX_FILE_CHARS) -> str:
@@ -90,15 +109,21 @@ def build_judge_input(report: dict, sandbox: Path, scenario: Path) -> str:
     reasons = report.get("verdict", {}).get("reasons", [])
     lines += [f"  - {r}" for r in reasons] or ["  (none)"]
     hp = report.get("human_play", {})
-    lines.append("human_play: " + json.dumps({k: hp.get(k) for k in (
-        "ok", "exit", "idle_progressed", "flap_worked", "lc_advances", "lc_detail",
-        "ctrlc_ok", "ctrlc_isig", "overflow_writes", "small_terminal_ok", "error")}))
+    if "checks" in hp:  # JS/browser probe shape
+        lines.append("human_play: " + json.dumps({"ok": hp.get("ok"),
+                                                  "checks": hp.get("checks", {})}))
+    else:
+        lines.append("human_play: " + json.dumps({k: hp.get(k) for k in (
+            "ok", "exit", "idle_progressed", "flap_worked", "lc_advances", "lc_detail",
+            "ctrlc_ok", "ctrlc_isig", "overflow_writes", "small_terminal_ok", "error")}))
     for name in ("visible_tests", "model_tests", "hidden_tests"):
         t = report.get(name, {})
         lines.append(f"{name}: " + json.dumps({k: t.get(k) for k in ("passed", "failed", "errors", "missing", "exit")}))
     sol = report.get("solver", {})
-    if "import_error" in sol or "solver_error" in sol:
+    if sol.get("import_error") or sol.get("solver_error"):
         lines.append("solver: ERROR " + str(sol.get("import_error") or sol.get("solver_error")))
+    elif "checks" in sol:  # JS solver shape
+        lines.append("solver checks: " + json.dumps(sol.get("checks", {})))
     else:
         for lv in ("level_0", "level_1", "level_2", "level_3"):
             s = sol.get(lv, {})
@@ -122,8 +147,10 @@ def build_judge_input(report: dict, sandbox: Path, scenario: Path) -> str:
     budget = MAX_TOTAL_CHARS - sum(len(x) for x in parts)
     for p in files:
         rel = str(p.relative_to(sandbox))
-        if not (rel.startswith("game/") or rel.startswith("tests/")
-                or rel in ("pyproject.toml", "README.md", "plan.md")):
+        if not (rel.startswith("game/") or rel.startswith("src/")
+                or rel.startswith("tests/")
+                or rel in ("pyproject.toml", "package.json", "index.html",
+                           "README.md", "plan.md")):
             continue
         if budget <= 0:
             break
@@ -175,13 +202,14 @@ def extract_json(raw: str):
 
 def judge_call(judge_url: str, judge_model: str, transcript: str,
                timeout: int = 900, retries: int = 2,
-               reasoning_effort: str | None = None) -> dict:
+               reasoning_effort: str | None = None,
+               system: str | None = None) -> dict:
     """One judge call. Returns dict with status ok/inconclusive/error + raw."""
     effort = reasoning_effort or os.environ.get("MERIT_JUDGE_REASONING_EFFORT", "low")
     payload = {
         "model": judge_model,
         "messages": [
-            {"role": "system", "content": JUDGE_SYSTEM},
+            {"role": "system", "content": system or system_prompt("flappy-build")},
             {"role": "user", "content": transcript + "\n\nJudge this build per your instructions. Return only the strict JSON object."},
         ],
         "max_tokens": int(os.environ.get("MERIT_JUDGE_MAX_TOKENS", "32768")),
