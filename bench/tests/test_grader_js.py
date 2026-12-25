@@ -172,6 +172,35 @@ def test_browser_probe_flags_accelerating_loop(tmp_path):
 
 
 @smoke
+def test_browser_probe_flags_held_key_thrust_ramp(tmp_path):
+    """A play loop that repeats the held key's action every tick turns the
+    discrete 25% thrust step into a continuous ramp (Hy4.1 2026-12-25:
+    nextAction() returned KEY_ACTIONS[held] every tick — a 150 ms press
+    saturated thrust to 1.0). The probe must flag it; the reference fixture
+    must not."""
+    sb = _copy_sandbox(tmp_path / "ramp")
+    main = sb / "src" / "main.js"
+    src = main.read_text()
+    old = "let queue = [];"
+    assert src.count(old) == 1
+    src = src.replace(old, "let queue = [];\nlet heldKey = null;")
+    old2 = "    queue.push(KEY_ACTIONS[k]);"
+    assert src.count(old2) == 1
+    src = src.replace(old2, old2 + "\n    heldKey = k;")
+    old3 = 'window.addEventListener("keydown", onKey);'
+    assert src.count(old3) == 1
+    src = src.replace(old3, old3 + '\nwindow.addEventListener("keyup", (e) => {'
+                      ' if ((e.key || "").toLowerCase() === heldKey) heldKey = null; });')
+    old4 = '    const action = queue.shift() || "NONE";'
+    assert src.count(old4) == 1
+    src = src.replace(old4, '    const action = queue.shift() || (heldKey ? KEY_ACTIONS[heldKey] : "NONE");')
+    main.write_text(src)
+    res = grader_js._js_browser_probe(sb)
+    assert res["checks"]["thrust_step"] is False, res["detail"].get("thrust_step")
+    assert res["ok"] is False, res["checks"]
+
+
+@smoke
 def test_browser_probe_flags_broken_tilt_sign():
     res = grader_js._js_browser_probe(SMOKE_BROKEN)
     assert res["ok"] is False, res

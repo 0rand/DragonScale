@@ -364,6 +364,8 @@ def grade_js(sandbox: Path, scenario: Path, label: str, seed: int = 42,
                 bits.append("D does not fly the ship right")
             if not checks.get("restart"):
                 bits.append("R does not restart")
+            if not checks.get("thrust_step"):
+                bits.append("thrust ramps while a key is held (one press must be one 25% step)")
             if not checks.get("audio_ready"):
                 bits.append("audio not ready (buffers missing)")
             reasons.append("game not human-playable: " + "; ".join(bits) if bits

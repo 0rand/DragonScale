@@ -242,6 +242,20 @@ try {
     out.checks.restart = sR.status === "READY" && sR.tick < sBeforeR.tick;
     out.detail.restart = { status: sR.status, tick_before: sBeforeR.tick, tick: sR.tick };
 
+    // --- thrust step discipline: one press = one 25% step ------------------
+    // A play loop that repeats the action every tick while a key is HELD
+    // turns the discrete 25% step into a continuous ramp (0 -> 100% in
+    // ~70 ms; Hy4.1 2026-12-25: nextAction() returned the held key's action
+    // every tick). Hold W for 150 ms: a conforming build applies exactly
+    // one THRUST_UP (thrust 0.25); a self-repeating loop saturates to 1.0.
+    await page.keyboard.down("w");
+    await sleep(150);
+    await page.keyboard.up("w");
+    await sleep(150);
+    const sStep = await readState();
+    out.checks.thrust_step = Math.abs(sStep.ship.thrust - 0.25) < 1e-6;
+    out.detail.thrust_step = { thrust: sStep.ship.thrust, expected: 0.25 };
+
     // --- tick-rate probe: idle window vs key-burst window ------------------
     const nominal = await page.evaluate(
       () => (window.__starship.controller && window.__starship.controller.tickRate) || 60
@@ -287,7 +301,7 @@ try {
 
   const required = ["load", "console_clean", "canvas_present", "canvas_nonblank",
     "idle_tick_advanced", "idle_frame_changed", "thrust_key", "takeoff",
-    "tilt_sign", "restart", "audio_ready"];
+    "tilt_sign", "restart", "thrust_step", "audio_ready"];
   out.ok = required.every((k) => out.checks[k] === true);
 } catch (e) {
   out.errors.push(`${e.name}: ${e.message}`);

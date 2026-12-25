@@ -97,7 +97,9 @@ Where the document is self-contradictory, the **Current Tuning** section
   speed the world up.
 - **The ship must take off from the launch pad** at full thrust, and the
   controls must respond: W/S change thrust by 25%, A/D change tilt by 5%
-  (D → the ship flies right, A → the ship flies left).
+  (D → the ship flies right, A → the ship flies left). **One key press is
+  one step** — holding a key must not repeat the action every tick (a held
+  `W` must not ramp thrust continuously from 0 to 100%).
 - **The game must be playable in a browser**: the page loads with no
   console errors, the canvas renders the world and the HUD, and the audio
   engine initialises on the first key press.
