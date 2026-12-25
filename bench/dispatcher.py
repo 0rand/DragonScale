@@ -141,12 +141,11 @@ NUDGE_MESSAGE = (
     "is normal and NOT a failure. Your work is preserved: read plan.md "
     "to see exactly where you are, then continue from there. Do NOT "
     "restart from scratch and do NOT re-read files you have already read. "
-    "WRITE the next file now using your file-writing tool (game/core.py, "
-    "then controller.py, render.py, __main__.py, tests, pyproject.toml, "
-    "README.md), update plan.md, run the tests, and commit. Keep each "
-    "response SHORT — write files with tools, not long prose in chat. When "
-    "the task is genuinely complete, end your final message with the exact "
-    "line: JOB COMPLETE"
+    "WRITE the next deliverable now using your file-writing tool (the next "
+    "unchecked item in TASK.md's Deliverables list), update plan.md, run "
+    "the tests, and commit. Keep each response SHORT — write files with "
+    "tools, not long prose in chat. When the task is genuinely complete, "
+    "end your final message with the exact line: JOB COMPLETE"
 )
 
 
