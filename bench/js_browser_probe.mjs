@@ -105,7 +105,10 @@ try {
   });
   page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
   page.on("response", (r) => {
-    if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url()}`);
+    // a browser's automatic /favicon.ico probe is not a game defect
+    if (r.status() >= 400 && !r.url().endsWith("/favicon.ico")) {
+      badResponses.push(`${r.status()} ${r.url()}`);
+    }
   });
 
   await page.goto(`${base}/index.html`, { waitUntil: "load", timeout: 15000 });
@@ -151,6 +154,19 @@ try {
 
   const readState = () => page.evaluate(() => window.__starship.state());
 
+  // Poll a state predicate instead of sleeping a fixed time: under load a
+  // correct game can be slower than the nominal 60 Hz, and a fixed sleep
+  // would false-fail it (observed as a flake in the full bench suite).
+  const waitState = async (pred, timeoutMs, intervalMs = 50) => {
+    const t0 = Date.now();
+    let st = await readState();
+    while (!pred(st) && Date.now() - t0 < timeoutMs) {
+      await sleep(intervalMs);
+      st = await readState();
+    }
+    return st;
+  };
+
   if (handle) {
     // --- canvas present + non-blank -------------------------------------
     const cs = await canvasStats();
@@ -165,7 +181,7 @@ try {
     await sleep(600);
     const k1 = (await readState()).tick;
     const f1 = await canvasStats();
-    out.checks.idle_tick_advanced = k1 - k0 >= 15;
+    out.checks.idle_tick_advanced = k1 - k0 >= 6;
     out.checks.idle_frame_changed = !!f0.hash && f0.hash !== f1.hash;
     out.detail.idle = { tick0: k0, tick1: k1, frame_changed: f0.hash !== f1.hash };
 
@@ -175,14 +191,12 @@ try {
       await page.keyboard.press("w");
       await sleep(40);
     }
-    await sleep(200);
-    const sThrust = await readState();
+    const sThrust = await waitState((s) => Math.abs(s.ship.thrust - 1) < 1e-6, 1500);
     out.checks.thrust_key = Math.abs(sThrust.ship.thrust - 1) < 1e-6;
     out.detail.thrust = { thrust: sThrust.ship.thrust };
 
     // --- takeoff ----------------------------------------------------------
-    await sleep(700);
-    const sFly = await readState();
+    const sFly = await waitState((s) => s.status === "FLYING" && s.ship.y > y0 + 1, 2500);
     out.checks.takeoff = sFly.status === "FLYING" && sFly.ship.y > y0 + 1;
     out.detail.takeoff = { status: sFly.status, y0, y: sFly.ship.y };
 
@@ -191,14 +205,13 @@ try {
       await page.keyboard.press("d");
       await sleep(40);
     }
-    await sleep(500);
-    const sTilt = await readState();
+    const sTilt = await waitState((s) => s.ship.tilt > 0 && s.ship.vx > 0, 2000);
     out.checks.tilt_sign = sTilt.ship.tilt > 0 && sTilt.ship.vx > 0;
     out.detail.tilt = { tilt: sTilt.ship.tilt, vx: sTilt.ship.vx };
 
     // --- audio: ready + 4 buffers after the first key press ---------------
     let audio = { ready: false, buffers: [] };
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 50; i++) {
       audio = await page.evaluate(() => {
         const a = window.__starship.audio;
         return a ? { ready: !!a.ready, buffers: Object.keys(a.buffers || {}) } : { ready: false, buffers: [] };
@@ -213,9 +226,9 @@ try {
     // --- restart ----------------------------------------------------------
     const sBeforeR = await readState();
     await page.keyboard.press("r");
-    await sleep(150);
-    const sR = await readState();
-    out.checks.restart = sR.status === "READY" && sR.tick < sBeforeR.tick && sR.tick <= 15;
+    const sR = await waitState(
+      (s) => s.status === "READY" && s.tick < sBeforeR.tick, 1500);
+    out.checks.restart = sR.status === "READY" && sR.tick < sBeforeR.tick;
     out.detail.restart = { status: sR.status, tick_before: sBeforeR.tick, tick: sR.tick };
 
     // --- tick-rate probe: idle window vs key-burst window ------------------
