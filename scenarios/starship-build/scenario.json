@@ -1,0 +1,18 @@
+{
+  "name": "starship-build",
+  "kind": "js-browser",
+  "version": "1.0.0",
+  "description": "Build STARSHIP — a 2D side-view browser starship game (canvas + Web Audio, pure ES modules, no build step) from a trap-laden design reference: take off from a tower, cross procedural terrain and ocean, land on the far tower; finite fuel, altitude-dependent wind, 4 levels.",
+  "deliverables": [
+    "src/physics.js",
+    "src/controller.js",
+    "src/render.js",
+    "src/audio.js",
+    "src/main.js",
+    "index.html",
+    "assets/",
+    "tests/",
+    "package.json",
+    "README.md"
+  ]
+}
