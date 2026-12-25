@@ -99,7 +99,8 @@ def test_score_weights_sum_to_100_when_perfect():
     }
     sc = compute_score(rep)
     assert sc["total"] == 100.0, sc
-    assert sc["components"]["human_play"] == 30.0
+    assert sc["components"]["human_play"] == 25.0
+    assert sc["components"]["flap_rate"] == 5.0
     assert sc["components"]["packaging"] == 2.0
     assert sc["components"]["mutation"] == 5.0
 

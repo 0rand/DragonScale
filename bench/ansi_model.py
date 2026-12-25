@@ -92,3 +92,114 @@ def count_overflow_writes(data: bytes, rows: int, cols: int = 80) -> int:
             col += 1
         i += 1
     return overflow
+
+
+class Screen:
+    """Minimal ANSI screen model: cursor + character grid.
+
+    Enough for both raw-ANSI games (``\\x1b[H`` + frame) and curses games
+    (cursor-positioned line writes): tracks the cursor through CSI moves,
+    erases, and printable writes, and snapshots the visible grid. Not a
+    full terminal emulator — colours and private modes are ignored.
+    """
+
+    def __init__(self, rows: int = 24, cols: int = 80):
+        self.rows, self.cols = rows, cols
+        self.grid = [[" "] * cols for _ in range(rows)]
+        self.row, self.col = 1, 1
+
+    def lines(self) -> list[str]:
+        return ["".join(r) for r in self.grid]
+
+    def feed(self, data: bytes) -> None:
+        text = data.decode("utf-8", errors="replace")
+        i, n = 0, len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "\x1b":
+                m = _CSI.match(text, i)
+                if m:
+                    params, final = m.group(1), m.group(2)
+                    if not params.startswith("?"):
+                        ps = [int(p) for p in params.split(";") if p]
+                        p1 = ps[0] if ps else 1
+                        p2 = ps[1] if len(ps) > 1 else 1
+                        if final in ("H", "f"):
+                            self.row, self.col = p1, p2
+                        elif final == "G":
+                            self.col = p1
+                        elif final == "d":
+                            self.row = p1
+                        elif final == "A":
+                            self.row = max(1, self.row - p1)
+                        elif final == "B":
+                            self.row = min(self.rows, self.row + p1)
+                        elif final == "C":
+                            self.col = min(self.cols, self.col + p1)
+                        elif final == "D":
+                            self.col = max(1, self.col - p1)
+                        elif final == "J":
+                            if p1 in (2, 3):
+                                self.grid = [[" "] * self.cols
+                                             for _ in range(self.rows)]
+                            elif p1 == 0:
+                                for c in range(self.col - 1, self.cols):
+                                    self.grid[self.row - 1][c] = " "
+                                for r in range(self.row, self.rows):
+                                    self.grid[r] = [" "] * self.cols
+                        elif final == "K":
+                            if p1 == 0:
+                                for c in range(self.col - 1, self.cols):
+                                    self.grid[self.row - 1][c] = " "
+                            elif p1 == 2:
+                                self.grid[self.row - 1] = [" "] * self.cols
+                        elif final == "P":  # delete chars (curses scrolls pipes with this)
+                            row = self.grid[self.row - 1]
+                            del row[self.col - 1:self.col - 1 + p1]
+                            row.extend([" "] * p1)
+                        elif final == "@":  # insert chars
+                            row = self.grid[self.row - 1]
+                            for _ in range(p1):
+                                row.insert(self.col - 1, " ")
+                            del row[self.cols:]
+                        elif final == "X":  # erase chars
+                            for c in range(self.col - 1,
+                                           min(self.cols, self.col - 1 + p1)):
+                                self.grid[self.row - 1][c] = " "
+                        elif final == "L":  # insert lines
+                            for _ in range(p1):
+                                self.grid.insert(self.row - 1,
+                                                 [" "] * self.cols)
+                            del self.grid[self.rows:]
+                        elif final == "M":  # delete lines
+                            del self.grid[self.row - 1:self.row - 1 + p1]
+                            for _ in range(p1):
+                                self.grid.append([" "] * self.cols)
+                    i = m.end()
+                    continue
+                # bare ESC M = reverse index (cursor up; scroll down at top)
+                if i + 1 < n and text[i + 1] == "M":
+                    if self.row > 1:
+                        self.row -= 1
+                    else:
+                        self.grid.insert(0, [" "] * self.cols)
+                        del self.grid[self.rows:]
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if ch == "\n":
+                self.row = min(self.rows, self.row + 1)
+                self.col = 1
+            elif ch == "\r":
+                self.col = 1
+            elif ch == "\b":
+                self.col = max(1, self.col - 1)
+            elif ch.isprintable():
+                if 1 <= self.row <= self.rows and 1 <= self.col <= self.cols:
+                    self.grid[self.row - 1][self.col - 1] = ch
+                self.col += 1
+                if self.col > self.cols:
+                    self.col = 1
+                    self.row = min(self.rows, self.row + 1)
+            i += 1

@@ -258,3 +258,64 @@ def test_smoke_broken_seeded_fails_stably():
     assert a["result"] == "FAIL"
     assert b["result"] == "FAIL"
     assert sa["score"]["total"] == sb["score"]["total"], (sa["score"], sb["score"])
+
+
+def test_next_pipe_col_finds_leftmost_pipe():
+    """_next_pipe_col returns the leftmost pipe column right of the bird."""
+    from bench.grader import _next_pipe_col
+
+    lines = [" " * 80 for _ in range(24)]
+    for r in range(2, 21):
+        if not (8 <= r <= 12):  # gap rows are background
+            lines[r] = lines[r][:40] + "\u2588" + lines[r][41:]
+    assert _next_pipe_col(lines) == 40
+    # No pipe at all -> None.
+    assert _next_pipe_col([" " * 80 for _ in range(24)]) is None
+
+
+@smoke
+def test_flap_rate_probe_flags_accelerating_loop(tmp_path):
+    """Regression (Hy4.1 2026-12-25): a play loop that calls step() per key
+    event IN ADDITION to the timer tick accelerates the world under
+    keypresses. The probe must flag it; the reference fixture must not."""
+    from bench.grader import _flap_rate_probe
+
+    good = Path(__file__).resolve().parent.parent.parent / "scripts" / "smoke_good"
+    r = _flap_rate_probe(good)
+    assert r["verdict"] == "ok", r
+
+    # Synthetic raw-ANSI game: 20 ticks/s timer + one extra tick per 'w'.
+    g = tmp_path / "game"
+    g.mkdir()
+    (g / "__init__.py").write_text("")
+    (g / "__main__.py").write_text(
+        "import os, select, sys, time, tty\n"
+        "tty.setcbreak(sys.stdin.fileno())\n"
+        "x = 48.0\n"
+        "def frame():\n"
+        "    lines = [' ' * 80 for _ in range(24)]\n"
+        "    lines[0] = 'FLAPPSY | level 0 | score 0 | RUNNING'\n"
+        "    col = int(x)\n"
+        "    for r in range(2, 21):\n"
+        "        if not (8 <= r <= 12):\n"
+        "            lines[r] = lines[r][:col] + '\\u2588' + lines[r][col + 1:]\n"
+        "    return '\\n'.join(lines)\n"
+        "interval = 0.05\n"
+        "next_tick = time.monotonic() + interval\n"
+        "while True:\n"
+        "    now = time.monotonic()\n"
+        "    if now >= next_tick:\n"
+        "        x -= 0.72\n"
+        "        next_tick += interval\n"
+        "    r, _, _ = select.select([sys.stdin], [], [], 0)\n"
+        "    if r:\n"
+        "        for ch in os.read(sys.stdin.fileno(), 64):\n"
+        "            if ch in (ord('w'), ord(' ')):\n"
+        "                x -= 0.72\n"
+        "            elif ch == ord('q'):\n"
+        "                sys.exit(0)\n"
+        "    sys.stdout.write('\\x1b[H' + frame())\n"
+        "    sys.stdout.flush()\n"
+        "    time.sleep(0.01)\n")
+    r2 = _flap_rate_probe(tmp_path)
+    assert r2["verdict"] == "accelerates", r2

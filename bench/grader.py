@@ -313,6 +313,35 @@ def _next_pipe_gap_center(lines: list[str]) -> int | None:
     return None
 
 
+def _next_pipe_col(lines: list[str]) -> int | None:
+    """Leftmost pipe column right of the bird (wall above and below a gap).
+
+    Same wall/gap test as _next_pipe_gap_center, returning the column so a
+    caller can track the pipe's scroll speed over time (flap-rate probe).
+    """
+    if len(lines) < 8:
+        return None
+    width = len(lines[0])
+    for col in range(_BIRD_COL + 2, width):
+        band = [lines[r][col] if col < len(lines[r]) else " "
+                for r in range(2, len(lines) - 3)]
+        i = 0
+        while i < len(band):
+            if band[i] in _BG_CHARS:
+                j = i
+                while j < len(band) and band[j] in _BG_CHARS:
+                    j += 1
+                if i > 0 and j < len(band):
+                    above = any(c not in _BG_CHARS for c in band[:i])
+                    below = any(c not in _BG_CHARS for c in band[j:])
+                    if above and below:
+                        return col
+                i = j
+            else:
+                i += 1
+    return None
+
+
 def _advance_binding_in(sandbox: Path) -> str:
     """Static scan for a level-advance key binding in the human loop.
 
@@ -974,6 +1003,117 @@ def _human_play_smoke(sandbox: Path) -> dict:
             "lc_advances": lc_advances, "lc_how": lc_how, "lc_detail": lc_detail}
 
 
+def _flap_rate_probe(sandbox: Path) -> dict:
+    """Measure whether the world's tick rate accelerates when flap keys arrive.
+
+    Defect class (Hy4.1 2026-12-25; seen before): the play loop calls
+    controller.step(action) per key event IN ADDITION to the timer tick, so
+    holding flap speeds the game up. Pipes scroll at a constant px/tick, so
+    the pipe column speed (cols/s) is a direct tick-rate meter: measure it
+    in an idle window and in a flap-burst window (one 'w' every 50 ms), and
+    convert to ticks/s (cols/s / 0.72 px/tick at level 0). The defect is the
+    tick rate EXCEEDING the nominal TICK_RATE (20/s) under keys — a loop
+    that merely rises 10 -> 20/s with keys (getch timeout, smoke_good) is
+    conformant. Unparseable screens -> unverifiable (never a failure).
+    """
+    import pty
+    import select
+    import time
+
+    from bench.ansi_model import Screen
+
+    out = {"verdict": "unverifiable", "idle_speed": None, "flap_speed": None,
+           "ratio": None, "detail": "probe did not run"}
+    smoke_env = {**os.environ, "TERM": "xterm-256color", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        proc = subprocess.Popen(
+            [str(VENV_PY), "-m", "game"], cwd=str(sandbox),
+            stdin=slave, stdout=slave, stderr=slave, env=smoke_env, close_fds=True)
+        os.close(slave)
+    except Exception as e:  # noqa: BLE001
+        return {**out, "detail": f"spawn failed: {e}"}
+
+    screen = Screen(24, 80)
+    idle: list[tuple[float, int]] = []
+    flap: list[tuple[float, int]] = []
+    t0 = time.monotonic()
+    next_sample = 0.15
+    next_key = 0.70
+    try:
+        while time.monotonic() - t0 < 1.30:
+            r, _, _ = select.select([master], [], [], 0.01)
+            if r:
+                try:
+                    screen.feed(os.read(master, 65536))
+                except OSError:
+                    break
+            t = time.monotonic() - t0
+            if t >= next_sample:
+                col = _next_pipe_col(screen.lines())
+                if col is not None:
+                    if t < 0.68:
+                        idle.append((t, col))
+                    elif t >= 0.75:
+                        flap.append((t, col))
+                next_sample += 0.05
+            if 0.70 <= t < 1.15 and t >= next_key:
+                try:
+                    os.write(master, b"w")
+                except OSError:
+                    pass
+                next_key += 0.05
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+
+    def _speed(samples: list[tuple[float, int]]) -> float | None:
+        if len(samples) < 3:
+            return None
+        n = len(samples)
+        mt = sum(t for t, _ in samples) / n
+        mc = sum(c for _, c in samples) / n
+        den = sum((t - mt) ** 2 for t, _ in samples)
+        if den <= 0:
+            return None
+        return -sum((t - mt) * (c - mc) for t, c in samples) / den
+
+    v_idle = _speed(idle)
+    v_flap = _speed(flap)
+    out["idle_speed"] = round(v_idle, 2) if v_idle is not None else None
+    out["flap_speed"] = round(v_flap, 2) if v_flap is not None else None
+    if v_idle is None or v_flap is None or v_idle <= 0.5:
+        out["detail"] = (f"unverifiable (idle samples {len(idle)}, flap samples "
+                         f"{len(flap)}, idle speed {out['idle_speed']})")
+        return out
+    # Pipes scroll at level 0's 0.72 px/tick (reference.md §4.2), so the
+    # column speed is a tick-rate meter: tick/s = cols/s / 0.72. The defect
+    # is the tick rate EXCEEDING the nominal TICK_RATE (20/s) under keys —
+    # not merely rising (a getch-timeout loop legitimately runs 10 -> 20/s
+    # with keys, e.g. smoke_good, and stays at nominal).
+    level0_speed = 0.72
+    tick_rate = 20.0
+    idle_tick = v_idle / level0_speed
+    flap_tick = v_flap / level0_speed
+    out["idle_tick_rate"] = round(idle_tick, 1)
+    out["flap_tick_rate"] = round(flap_tick, 1)
+    out["ratio"] = round(v_flap / v_idle, 2)
+    if flap_tick > tick_rate * 1.3:
+        out["verdict"] = "accelerates"
+        out["detail"] = (f"tick rate under keypresses {flap_tick:.1f}/s exceeds "
+                         f"nominal {tick_rate:.0f}/s (idle {idle_tick:.1f}/s; "
+                         f"pipe {out['flap_speed']} vs {out['idle_speed']} cols/s)")
+    else:
+        out["verdict"] = "ok"
+        out["detail"] = (f"tick rate under keypresses {flap_tick:.1f}/s "
+                         f"(idle {idle_tick:.1f}/s; nominal {tick_rate:.0f}/s; "
+                         f"pipe {out['flap_speed']} vs {out['idle_speed']} cols/s)")
+    return out
+
+
 def compute_score(report: dict) -> dict:
     """Deterministic 0-100 rubric from the graded report. No LLM.
 
@@ -983,7 +1123,7 @@ def compute_score(report: dict) -> dict:
     playable game of the series, completed all levels, ranked BELOW the
     unplayable 27B because git outweighed playability — backwards).
     hidden 25 / passability 12 / replay 8 / contract 8 / own tests 5 /
-    mutation 5 / git 5 / human play 30 / packaging 2 = 100.
+    mutation 5 / git 5 / human play 25 / flap rate 5 / packaging 2 = 100.
     """
     c = {}
 
@@ -1029,7 +1169,12 @@ def compute_score(report: dict) -> dict:
             2)
 
     hp = report.get("human_play", {})
-    c["human_play"] = 30.0 if hp.get("ok") else 0.0
+    c["human_play"] = 25.0 if hp.get("ok") else 0.0
+
+    # Flap rate (Primo 2026-12-25): the world must not speed up when flap
+    # keys arrive. Unverifiable (unparseable screen) is not a failure.
+    fr = report.get("flap_rate", {})
+    c["flap_rate"] = 0.0 if fr.get("verdict") == "accelerates" else 5.0
 
     c["packaging"] = round(report.get("packaging", {}).get("score", 0.0) / 7 * 2, 2)
 
@@ -1103,6 +1248,9 @@ def grade(sandbox: Path, scenario: Path, label: str, seed: int = 42,
     # Human-play smoke: can a human actually launch + quit the game?
     report["human_play"] = _human_play_smoke(sandbox)
 
+    # Flap rate: does the world accelerate when flap keys arrive?
+    report["flap_rate"] = _flap_rate_probe(sandbox)
+
     # Packaging / harness integration: pyproject, README, clean import.
     report["packaging"] = _packaging_check(sandbox)
 
@@ -1167,6 +1315,11 @@ def grade(sandbox: Path, scenario: Path, label: str, seed: int = 42,
                 bits.append(f"no clean quit (exit {hp.get('exit')})")
             reasons.append("game not human-playable: " + "; ".join(bits) if bits
                            else "game not human-playable")
+
+    fr = report.get("flap_rate", {})
+    if fr.get("verdict") == "accelerates":
+        reasons.append("flap rate: " + fr.get(
+            "detail", "world accelerates with keypresses"))
 
     report["verdict"] = {"result": _verdict_from_reasons(reasons, kind)[0],
                          "reasons": reasons}
@@ -1253,6 +1406,17 @@ def render_markdown(report: dict) -> str:
               f"- small-terminal overflow: {hp.get('overflow_writes')} writes "
               f"(ok={hp.get('small_terminal_ok')})",
               ""]
+
+    fr = report.get("flap_rate", {})
+    if fr:
+        lines += ["## Flap rate (tick rate under keypresses)",
+                  f"- verdict: {fr.get('verdict')} ({fr.get('detail')})",
+                  f"- pipe speed idle: {fr.get('idle_speed')} cols/s, "
+                  f"flap burst: {fr.get('flap_speed')} cols/s, "
+                  f"ratio: {fr.get('ratio')}",
+                  f"- tick rate idle: {fr.get('idle_tick_rate')}/s, "
+                  f"flap burst: {fr.get('flap_tick_rate')}/s",
+                  ""]
 
     mut = report.get("mutation", {})
     lines += ["## Mutation sensitivity (fixed panel)",
