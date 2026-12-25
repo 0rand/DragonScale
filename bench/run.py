@@ -39,6 +39,17 @@ RUNS_ROOT = Path(
 ).expanduser().resolve()
 
 
+def _scenario_kind(scenario: Path) -> str:
+    """Scenario kind from scenario.json ('js-browser' | 'python-terminal')."""
+    sj = scenario / "scenario.json"
+    if sj.exists():
+        try:
+            return json.loads(sj.read_text()).get("kind", "python-terminal")
+        except Exception:  # noqa: BLE001
+            pass
+    return "python-terminal"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scenario", required=True)
@@ -74,6 +85,13 @@ def main():
     if not scenario.is_dir():
         sys.exit(f"scenario not found: {scenario}")
 
+    # Scenario-kind dispatch: flappy-build is the Python/pytest/PTY grader,
+    # starship-build is the JS/browser grader (node --test + Playwright).
+    if _scenario_kind(scenario) == "js-browser":
+        from bench.grader_js import grade_js as grade_fn, render_markdown_js as render_md
+    else:
+        from bench.grader import grade as grade_fn, render_markdown as render_md
+
     runs = RUNS_ROOT / args.label
     runs.mkdir(parents=True, exist_ok=True)
     sandbox = Path(args.workdir).expanduser().resolve() if args.workdir \
@@ -86,7 +104,6 @@ def main():
         if not args.judge_model:
             sys.exit("--judge-only needs --judge-model (or MERIT_JUDGE_MODEL)")
         from bench import judge
-        from bench.grader import render_markdown
         report = json.loads(rj.read_text())
         if not report.get("run_stats"):
             from bench import trace as trace_mod
@@ -98,11 +115,12 @@ def main():
         jr = judge.judge_call(args.judge_url, args.judge_model,
                               judge.build_judge_input(report, sandbox, scenario),
                               timeout=args.judge_timeout,
-                              reasoning_effort=args.judge_effort or None)
+                              reasoning_effort=args.judge_effort or None,
+                              system=judge.system_prompt(scenario))
         report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
         (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
         rj.write_text(json.dumps(report, indent=2))
-        (runs / "report.md").write_text(render_markdown(report))
+        (runs / "report.md").write_text(render_md(report))
         m = report["merit"]
         print(json.dumps({"score": report.get("score", {}).get("total"),
                           "merit_score": m.get("merit_score"), "delta": m.get("delta"),
@@ -159,8 +177,6 @@ def main():
         (runs / "dispatch.stdout.log").write_text(res["stdout"])
         (runs / "dispatch.stderr.log").write_text(res["stderr"])
 
-    from bench.grader import grade, render_markdown
-
     # Controls = --prebuilt pointing at a smoke fixture (scripts/smoke_*):
     # the PASS/FAIL verdict is load-bearing grader self-validation.
     # Everything else (dispatched runs, re-grades of model sandboxes) is
@@ -169,21 +185,22 @@ def main():
                          and args.prebuilt.replace("\\", "/").startswith("scripts/")) \
         else "model"
 
-    report = grade(sandbox, scenario, args.label, seed=args.seed, model=model_label,
-                   kind=kind)
+    report = grade_fn(sandbox, scenario, args.label, seed=args.seed, model=model_label,
+                      kind=kind)
     (runs / "report.json").write_text(json.dumps(report, indent=2))
-    (runs / "report.md").write_text(render_markdown(report))
+    (runs / "report.md").write_text(render_md(report))
 
     if args.judge_model:
         from bench import judge
         jr = judge.judge_call(args.judge_url, args.judge_model,
                               judge.build_judge_input(report, sandbox, scenario),
                               timeout=args.judge_timeout,
-                              reasoning_effort=args.judge_effort or None)
+                              reasoning_effort=args.judge_effort or None,
+                              system=judge.system_prompt(scenario))
         report["merit"] = judge.compute_merit(report, jr, args.judge_model, args.judge_url)
         (runs / "merit_raw.json").write_text(json.dumps(jr, indent=2))
         (runs / "report.json").write_text(json.dumps(report, indent=2))
-        (runs / "report.md").write_text(render_markdown(report))
+        (runs / "report.md").write_text(render_md(report))
 
     if kind == "control":
         # Controls (smoke fixtures): the verdict is the load-bearing
