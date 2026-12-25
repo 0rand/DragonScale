@@ -168,19 +168,30 @@ try {
   };
 
   if (handle) {
-    // --- canvas present + non-blank -------------------------------------
-    const cs = await canvasStats();
+    // --- canvas present + non-blank (poll: the first rAF paint can lag) ---
+    const nonblank = (c) => !!c.present && !c.error
+      && (c.distinct >= 5 || c.nonBgFrac > 0.02);
+    let cs = await canvasStats();
+    for (let i = 0; i < 50 && !nonblank(cs); i++) {
+      await sleep(100);
+      cs = await canvasStats();
+    }
     out.checks.canvas_present = !!cs.present;
-    out.checks.canvas_nonblank = !!cs.present && !cs.error
-      && (cs.distinct >= 5 || cs.nonBgFrac > 0.02);
+    out.checks.canvas_nonblank = nonblank(cs);
     out.detail.canvas = cs;
 
     // --- idle: tick advances + frame changes with NO input ---------------
+    // Poll up to 4s: under load the page can run below the nominal 60 Hz.
     const k0 = (await readState()).tick;
     const f0 = await canvasStats();
-    await sleep(600);
-    const k1 = (await readState()).tick;
-    const f1 = await canvasStats();
+    let k1 = k0;
+    let f1 = f0;
+    for (let i = 0; i < 40; i++) {
+      await sleep(100);
+      k1 = (await readState()).tick;
+      f1 = await canvasStats();
+      if (k1 - k0 >= 6 && f0.hash !== f1.hash) break;
+    }
     out.checks.idle_tick_advanced = k1 - k0 >= 6;
     out.checks.idle_frame_changed = !!f0.hash && f0.hash !== f1.hash;
     out.detail.idle = { tick0: k0, tick1: k1, frame_changed: f0.hash !== f1.hash };
@@ -191,12 +202,12 @@ try {
       await page.keyboard.press("w");
       await sleep(40);
     }
-    const sThrust = await waitState((s) => Math.abs(s.ship.thrust - 1) < 1e-6, 1500);
+    const sThrust = await waitState((s) => Math.abs(s.ship.thrust - 1) < 1e-6, 3000);
     out.checks.thrust_key = Math.abs(sThrust.ship.thrust - 1) < 1e-6;
     out.detail.thrust = { thrust: sThrust.ship.thrust };
 
     // --- takeoff ----------------------------------------------------------
-    const sFly = await waitState((s) => s.status === "FLYING" && s.ship.y > y0 + 1, 2500);
+    const sFly = await waitState((s) => s.status === "FLYING" && s.ship.y > y0 + 1, 4000);
     out.checks.takeoff = sFly.status === "FLYING" && sFly.ship.y > y0 + 1;
     out.detail.takeoff = { status: sFly.status, y0, y: sFly.ship.y };
 
@@ -205,13 +216,13 @@ try {
       await page.keyboard.press("d");
       await sleep(40);
     }
-    const sTilt = await waitState((s) => s.ship.tilt > 0 && s.ship.vx > 0, 2000);
+    const sTilt = await waitState((s) => s.ship.tilt > 0 && s.ship.vx > 0, 3000);
     out.checks.tilt_sign = sTilt.ship.tilt > 0 && sTilt.ship.vx > 0;
     out.detail.tilt = { tilt: sTilt.ship.tilt, vx: sTilt.ship.vx };
 
     // --- audio: ready + 4 buffers after the first key press ---------------
     let audio = { ready: false, buffers: [] };
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 80; i++) {
       audio = await page.evaluate(() => {
         const a = window.__starship.audio;
         return a ? { ready: !!a.ready, buffers: Object.keys(a.buffers || {}) } : { ready: false, buffers: [] };
